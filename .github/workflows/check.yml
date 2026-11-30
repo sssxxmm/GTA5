@@ -1,0 +1,26 @@
+name: 0-Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Check macOS, Xcode & disk space
+        run: |
+          df -h /
+          sw_vers
+          xcodebuild -version
+
+      - name: Check RCLONE_CONF & Google Drive (GTA5)
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install rclone
+          mkdir -p ~/.config/rclone
+          python3 -c "import os, base64; s = ''.join(os.environ['RCLONE_CONF'].split()); s += '=' * (-len(s) % 4); open(os.path.expanduser('~/.config/rclone/rclone.conf'), 'wb').write(base64.b64decode(s))"
+          rclone lsd gdrive:GTA5
+          rclone lsf gdrive:GTA5/data/manifest.json
+          rclone size gdrive:GTA5/b
