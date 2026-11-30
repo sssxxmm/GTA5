@@ -1,36 +1,53 @@
 #!/usr/bin/env python3
-"""Download the prebuilt shader translator (ShaderTool/pgmsl.cc built against Google's Tint).
-
-It turns the game's WGSL shaders into Metal Shading Language at build time. The
-prebuilt binary is attached to this project's releases (macOS 13+, Apple Silicon);
-set PGMSL_PREBUILT_URL to use another copy, or build it yourself with
-ShaderTool/build_pgmsl.sh from a Dawn checkout. The archive is checked against a
-pinned SHA-256 before use. Tint/Dawn: BSD-3-Clause and Apache-2.0 (licenses inside).
-"""
-import hashlib
+"""Fetch prebuilt pgmsl shader translator or build it locally from Dawn/Tint."""
 import os
-import sys
+from pathlib import Path
+import shutil
+import subprocess
 import tarfile
 import urllib.request
-from pathlib import Path
 
-URL = os.environ.get('PGMSL_PREBUILT_URL') or 'https://github.com/kevinerikjs/gta5-ios-port/releases/download/shadertool-1/pgmsl-macos-arm64.tar.gz'
-SHA256 = 'c80005c5fe22653cc7b2dd10a8276202df8e8fbfcb6d6d1a3e6599c2240105a1'
 root = Path(__file__).resolve().parents[1]
-target = root / 'Tools/pgmsl'
-if (target / 'pgmsl').exists():
-    print('Shader translator already present.')
-    sys.exit(0)
-archive = root / 'Tools/pgmsl.tar.gz'
-archive.parent.mkdir(parents=True, exist_ok=True)
-print('Downloading the shader translator...', flush=True)
-with urllib.request.urlopen(URL, timeout=300) as response:
-    archive.write_bytes(response.read())
-if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
-    sys.exit('Shader translator checksum mismatch: refusing to use it.')
-sys.path.insert(0, str(Path(__file__).parent))
-from safe_extract import extract
-with tarfile.open(archive) as package:
-    extract(package, root / 'Tools')
-os.chmod(target / 'pgmsl', 0o755)
-print('Shader translator ready.')
+tool_dir = root / 'Tools/pgmsl'
+tool_bin = tool_dir / 'pgmsl'
+build_bin = root / 'Build/pgmsl'
+
+if tool_bin.exists() and os.access(tool_bin, os.X_OK):
+    print('Shader translator already present at Tools/pgmsl/pgmsl.')
+    raise SystemExit(0)
+
+prebuilt_url = os.environ.get('PGMSL_PREBUILT_URL', '').strip()
+if prebuilt_url:
+    try:
+        print(f'Downloading prebuilt shader translator from {prebuilt_url}...', flush=True)
+        archive = root / 'Tools/pgmsl-macos-arm64.tar.gz'
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(prebuilt_url, timeout=300) as response:
+            archive.write_bytes(response.read())
+        tool_dir.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive) as pkg:
+            pkg.extractall(tool_dir)
+        if not tool_bin.exists():
+            found = next(tool_dir.rglob('pgmsl'), None)
+            if found and found.is_file():
+                shutil.copy2(found, tool_bin)
+        if tool_bin.exists():
+            tool_bin.chmod(0o755)
+            build_bin.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(tool_bin, build_bin)
+            print('Prebuilt shader translator ready.')
+            raise SystemExit(0)
+    except Exception as err:
+        print(f'Warning: prebuilt shader translator unavailable ({err}); building from source...', flush=True)
+
+print('Building pgmsl shader translator from source (takes ~6-8 minutes)...', flush=True)
+subprocess.run(['bash', 'ShaderTool/build_pgmsl.sh'], cwd=root, check=True)
+
+if build_bin.exists() and not tool_bin.exists():
+    tool_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(build_bin, tool_bin)
+if tool_bin.exists():
+    tool_bin.chmod(0o755)
+if not tool_bin.exists():
+    raise SystemExit('Error: pgmsl binary was not produced at Tools/pgmsl/pgmsl.')
+print('Built shader translator OK.')
