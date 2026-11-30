@@ -62,8 +62,7 @@ jobs:
           JOBS: "2"
         run: ./build_ipa.sh "$SERVER" ${{ inputs.paid_account && '--paid' || '' }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GTA5Port-ipa
-          path: GTA5Port.ipa
-          retention-days: 3
+      - name: Upload IPA to Google Drive via rclone
+        run: |
+          rclone copyto GTA5Port.ipa gdrive:GTA5/GTA5Port.ipa --progress
+          echo "Uploaded to Google Drive: GTA5/GTA5Port.ipa"
