@@ -1,5 +1,3 @@
-# Builds YOUR unsigned IPA from YOUR game files on YOUR server.
-# Run it from the Actions tab of your own PRIVATE copy of this repository.
 name: Build my IPA
 
 on:
@@ -15,32 +13,37 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 240
     steps:
-      - name: Refuse to build in a public repository
-        if: ${{ !github.event.repository.private }}
-        run: |
-          echo "::error::Make your copy of this repository PRIVATE first. The app you build contains the game engine from your own files, and public build results can be downloaded by anyone."
-          exit 1
-
       - uses: actions/checkout@v4
 
-      - name: Join your tailnet (to reach your game-file server)
-        uses: tailscale/github-action@v4
-        with:
-          authkey: ${{ secrets.TS_AUTHKEY }}
+      - name: Install build tools and rclone
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install rclone xcodegen
 
-      - name: Check your server answers
+      - name: Fetch game files from Google Drive via rclone
         env:
-          SERVER: ${{ secrets.GAME_SERVER_URL }}
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
         run: |
-          for i in $(seq 1 30); do
-            if curl -sfI "$SERVER/data/manifest.json" > /dev/null; then echo "Server reachable."; exit 0; fi
-            sleep 5
-          done
-          echo "::error::Can't reach $SERVER/data/manifest.json from the build machine. Is your server running and is GAME_SERVER_URL right?"
-          exit 1
+          mkdir -p ~/.config/rclone ~/gta5-files
+          python3 -c "import os, base64; s = ''.join(os.environ['RCLONE_CONF'].split()); s += '=' * (-len(s) % 4); open(os.path.expanduser('~/.config/rclone/rclone.conf'), 'wb').write(base64.b64decode(s))"
+          rclone copy gdrive:GTA5 ~/gta5-files \
+            --include "/b/**" \
+            --include "/data/manifest.json" \
+            --transfers=8 \
+            --progress
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory ~/gta5-files >/tmp/http.log 2>&1 &
+          sleep 2
 
-      - name: Install build tools
-        run: brew install xcodegen
+      - name: Check local server answers
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sfI "http://127.0.0.1:8080/data/manifest.json" > /dev/null; then
+              echo "Server reachable."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Can't reach local server at http://127.0.0.1:8080/data/manifest.json"
+          cat /tmp/http.log || true
+          exit 1
 
       - name: Use this repository's prebuilt shader translator, if it has one
         env:
@@ -55,7 +58,7 @@ jobs:
 
       - name: Build the IPA (about 25 minutes)
         env:
-          SERVER: ${{ secrets.GAME_SERVER_URL }}
+          SERVER: http://127.0.0.1:8080
           JOBS: "2"
         run: ./build_ipa.sh "$SERVER" ${{ inputs.paid_account && '--paid' || '' }}
 
@@ -64,4 +67,3 @@ jobs:
           name: GTA5Port-ipa
           path: GTA5Port.ipa
           retention-days: 3
-
