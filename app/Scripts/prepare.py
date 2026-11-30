@@ -78,4 +78,20 @@ run('python3', 'Scripts/prepare_unchecked_memory.py')
 # The BC texture decoder header (MIT): phones without BC texture support get decoded textures.
 bcdec = root / 'Tools/bcdec'
 if not bcdec.exists():
-    commit = '808
+    commit = '80859ed3b7afb1c527a2a99d70c61457bea72d0c'
+    archive = root / 'Tools/bcdec.tar.gz'
+    download(f'https://codeload.github.com/iOrange/bcdec/tar.gz/{commit}', archive)
+    from safe_extract import extract
+    with tarfile.open(archive) as package:
+        extract(package, root / 'Tools')
+    (root / 'Tools' / f'bcdec-{commit}').rename(bcdec)
+# The game's shaders, precompiled into the app's Metal library.
+run('python3', 'Scripts/fetch_shader_tool.py')
+shaders = root / 'Build/Inputs/shaders'
+run('python3', 'Scripts/unpack_shaders.py', '--shaders', str((options.mirror / 'b/8b0b5899ed/shaders').resolve()), '--out', str(shaders))
+sdk_args = []
+for sdk in options.sdk or ['iphoneos']:
+    sdk_args += ['--sdk', sdk]
+run('python3', 'Scripts/build_metal_shaders.py', str(shaders), *sdk_args)
+run('xcodegen', 'generate', '--spec', 'project.yml')
+print('Prepared the native boot project. Open PlayGTA5Native.xcodeproj in Xcode.')
